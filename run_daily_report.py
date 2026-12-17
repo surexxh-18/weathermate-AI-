@@ -25,7 +25,7 @@ from news_service import NewsError, fetch_all_news
 from weather import WeatherError, fetch_weather, search_locations
 
 IST_TIMEZONE = ZoneInfo("Asia/Kolkata")
-DEFAULT_REPORT_CITY = "Bengaluru"
+DEFAULT_REPORT_CITY = "Coimbatore"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -44,8 +44,17 @@ def _mask_email(address: str) -> str:
     return f"{prefix}***@{domain}"
 
 
-def _resolve_location() -> dict[str, Any]:
-    """Resolve target location from environment variables or Open-Meteo Geocoding."""
+def _resolve_location(city: str | None = None) -> dict[str, Any]:
+    """Resolve target location from --city argument, env vars, or Open-Meteo Geocoding."""
+    explicit_city = (city or "").strip()
+    if explicit_city:
+        matches = search_locations(explicit_city, count=1)
+        if not matches:
+            raise WeatherError(
+                f"No Open-Meteo geocoding match found for city '{explicit_city}'."
+            )
+        return matches[0]
+
     lat_raw = (os.getenv("REPORT_LATITUDE") or "").strip()
     lon_raw = (os.getenv("REPORT_LONGITUDE") or "").strip()
     loc_name = (os.getenv("REPORT_LOCATION_NAME") or "").strip()
@@ -62,10 +71,14 @@ def _resolve_location() -> dict[str, Any]:
             "longitude": lon,
         }
 
-    city = (os.getenv("REPORT_CITY") or DEFAULT_REPORT_CITY).strip()
-    matches = search_locations(city, count=1)
+    fallback_city = (
+        os.getenv("DEFAULT_WEATHER_CITY")
+        or os.getenv("REPORT_CITY")
+        or DEFAULT_REPORT_CITY
+    ).strip()
+    matches = search_locations(fallback_city, count=1)
     if not matches:
-        raise WeatherError(f"No Open-Meteo geocoding match found for city '{city}'.")
+        raise WeatherError(f"No Open-Meteo geocoding match found for city '{fallback_city}'.")
     return matches[0]
 
 
@@ -93,7 +106,7 @@ def _validate_required_env(*, dry_run: bool) -> str:
     return validate_email_address(recipient_raw)
 
 
-def run_daily_report(*, dry_run: bool = False) -> int:
+def run_daily_report(*, city: str | None = None, dry_run: bool = False) -> int:
     """Execute the full Weather + News pipeline once and exit with status code."""
     load_dotenv()
     now_ist = datetime.now(IST_TIMEZONE)
@@ -101,7 +114,7 @@ def run_daily_report(*, dry_run: bool = False) -> int:
 
     try:
         recipient = _validate_required_env(dry_run=dry_run)
-        location = _resolve_location()
+        location = _resolve_location(city=city)
         logger.info("Resolved location: %s", location["display_name"])
 
         weather_data = fetch_weather(location["latitude"], location["longitude"])
@@ -177,6 +190,12 @@ def _parse_args() -> argparse.Namespace:
         description="Run WeatherMate AI daily Weather + News digest."
     )
     parser.add_argument(
+        "--city",
+        type=str,
+        default=None,
+        help="Target city name for weather lookup (overrides DEFAULT_WEATHER_CITY).",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Generate full weather, AI, and news report without sending an email.",
@@ -187,4 +206,4 @@ def _parse_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = _parse_args()
     env_dry_run = (os.getenv("DRY_RUN") or "").strip().lower() in ("1", "true", "yes")
-    sys.exit(run_daily_report(dry_run=args.dry_run or env_dry_run))
+    sys.exit(run_daily_report(city=args.city, dry_run=args.dry_run or env_dry_run))

@@ -6,6 +6,12 @@ on:
     # Adjust UTC time below if you want a different Asia/Kolkata delivery time.
     - cron: "30 1 * * *"
   workflow_dispatch:
+    inputs:
+      city:
+        description: "City name for weather report (e.g., Chennai, Coimbatore, Bengaluru, London)"
+        required: true
+        default: "Coimbatore"
+        type: string
 
 concurrency:
   group: weather-news-daily-report
@@ -35,4 +41,12 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-        run: python run_daily_report.py
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_CITY: ${{ github.event.inputs.city }}
+          DEFAULT_WEATHER_CITY: ${{ vars.DEFAULT_WEATHER_CITY || 'Coimbatore' }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            python run_daily_report.py --city "$MANUAL_CITY"
+          else
+            python run_daily_report.py --city "$DEFAULT_WEATHER_CITY"
+          fi
